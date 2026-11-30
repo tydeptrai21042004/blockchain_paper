@@ -1,0 +1,32 @@
+{
+  "unit_test_groups_passed": 11,
+  "unit_test_groups_failed": 0,
+  "merkle_subsets_host_verified": 231,
+  "synthetic_quick_campaign": {
+    "status": "complete",
+    "rows": {
+      "exactness": 8,
+      "comparison": 80,
+      "matched_budget": 32,
+      "frontier": 29,
+      "budget": 64,
+      "paths": 192,
+      "rounds": 14,
+      "robustness": 20,
+      "scaling": 4,
+      "composition": 15,
+      "regimes": 4,
+      "intervals": 84,
+      "multiway": 6,
+      "query_sensitivity": 10
+    },
+    "trace_sources": [
+      "synthetic"
+    ]
+  },
+  "synthetic_figures_pdf": 24,
+  "synthetic_figures_png": 24,
+  "real_public_dataset_campaign": "not run: Rust and ckb-debugger unavailable in build environment",
+  "rust_compilation": "not verified",
+  "notes": "No synthetic results are represented as new real measurements."
+}

@@ -1,9 +1,9 @@
-import itertools,json,tempfile,unittest
+import itertools,json,os,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 from types import SimpleNamespace
 from ckb_bench.measure import (checkpoint_leaves,proof,verify_proof,query_cases,
-                               render_batch,validated_cycles,VM)
+                               render_batch,validated_cycles,VM,smoke)
 
 class MeasurementTests(unittest.TestCase):
     def test_checkpoint_commitments_and_all_proofs(self):
@@ -48,5 +48,37 @@ class MeasurementTests(unittest.TestCase):
                 vm.execute(['lenet_bad',0,1],p/'negative.log',1);vm.execute(['lenet_bad',0,1],p/'negative2.log',1)
                 self.assertEqual(call.call_count,5)
                 with self.assertRaises(RuntimeError):vm.execute(['lenet',2,3],p/'failed.log')
+
+class RustPreflightTests(unittest.TestCase):
+    def test_preflight_fixture_and_case_coverage(self):
+        # Host-only regression: verify fixture generation and case coverage.
+        # Actual VM execution is tested separately by test_compiled_verifier.
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/'contract';out=Path(tmp)/'out'
+            with patch('ckb_bench.measure.ROOT',root), \
+                 patch('ckb_bench.measure.build',return_value=root/'test.elf'), \
+                 patch('ckb_bench.measure.VM') as cls:
+                smoke(out)
+            self.assertTrue((root/'src/lenet_vectors.rs').is_file())
+            self.assertIn('CASES: [(&[Node],&[Node]);3]',
+                          (root/'src/batch_vectors.rs').read_text())
+            calls=cls.return_value.execute.call_args_list
+            self.assertEqual(len(calls),25)
+            self.assertEqual(sum(c.args[2]==0 for c in calls),17)
+            self.assertEqual(sum(c.args[2]==1 for c in calls),5)
+            self.assertEqual(sum(c.args[2]==2 for c in calls),3)
+            self.assertEqual(json.loads((out/'STATUS.json').read_text())['checks'],25)
+
+    @unittest.skipUnless(os.environ.get('PDS_REAL_VM_TEST') == '1',
+                         'set PDS_REAL_VM_TEST=1 with Rust and CKB debugger installed')
+    def test_compiled_verifier(self):
+        # Never mock Cargo or debugger: this test must compile and run real ELF.
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp)
+            smoke(out)
+            status=json.loads((out/'STATUS.json').read_text())
+            self.assertEqual(status['status'],'complete')
+            self.assertEqual(status['checks'],25)
+            self.assertTrue(status['synthetic_preflight_only'])
 
 if __name__=='__main__':unittest.main()

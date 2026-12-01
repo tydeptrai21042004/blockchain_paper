@@ -179,6 +179,15 @@ fn apply_lenet_op(op: usize, input: &[i32], output: &mut [i32]) -> usize {
     }
 }
 
+// The full checkpoint equality is the verification criterion. This bounded
+// checksum only feeds the volatile sink; it is not a cryptographic commitment.
+// At most TRACE_MAX_STATE i32 values are summed, so the result fits in i64
+// and cannot equal the reserved i64::MIN failure sentinel.
+#[inline(never)]
+fn checksum_state(state: &[i32]) -> i64 {
+    state.iter().map(|&value| i64::from(value)).sum()
+}
+
 #[inline(never)]
 fn bench_lenet_block(start: usize, end: usize, corrupt: bool) -> i64 {
     // A genuine state-chained interval verifier.  It loads the exact committed

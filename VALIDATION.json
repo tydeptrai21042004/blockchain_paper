@@ -1,14 +1,15 @@
 {
-  "version": "V8",
-  "base_commit": "68925c57dba63eb084aee8958eb7d927b5611a35",
+  "version": "V8.1 compiler hotfix",
+  "base_commit": "bf83ab45e39c5f11da5b5aad6fee610cd6b4400e",
   "python_unit_tests": {
-    "passed": 14,
-    "failed": 0
+    "passed": 15,
+    "failed": 0,
+    "skipped_real_vm": 1
   },
   "host_merkle_proof_cases": 231,
   "host_corrupted_merkle_proof_cases_rejected": 231,
   "synthetic_quick_campaign": {
-    "status": "complete",
+    "status": "complete (historical V8 result; not rerun for this patch)",
     "tables": 14,
     "figures_pdf": 24,
     "figures_png": 24,
@@ -30,9 +31,9 @@
     }
   },
   "python_compileall": "passed",
-  "vm_subprocess_tests": "mocked; test runtime args, cache invalidation and rejection-log handling",
-  "rust_compilation": "not verified: cargo/rustc absent in patch environment",
+  "vm_subprocess_tests": "mocked cache/exit handling and 25-case preflight fixture coverage; real VM integration test is opt-in",
+  "rust_compilation": "not verified: cargo/rustc unavailable locally and network cannot fetch toolchain",
   "real_public_dataset_campaign": "not run",
   "kaggle_execution": "not run; target runtime preflight required",
-  "notes": "No synthetic or mocked cycles are represented as real CKB measurements. Direct crate versions fixed; transitive Cargo.lock generated on first successful build and exported."
+  "notes": "Restore checksum_state after exact checkpoint equality; checksum is signed sum for volatile sink, not a commitment. Expanded preflight runs automatically in real mode before training; no synthetic cycles enter real measurements. No new measured results are claimed."
 }

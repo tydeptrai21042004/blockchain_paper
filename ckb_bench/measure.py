@@ -155,11 +155,27 @@ def write(path,rows):
 def smoke(out):
     """Toolchain check before dataset download/training; not experimental data."""
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
-    model=[{'weight':[0]*n,'bias':[0]*b,'shift':0} for n,b in [(150,6),(2400,16),(48000,120),(10080,84),(840,10)]]
-    states=configure_vectors(model,{'input':[0]*1024,'integer_prediction':0},span=1)
-    src,_,_=render_batch([(1,)],checkpoint_leaves(states));atomic_text(ROOT/'src/batch_vectors.rs',src)
+    # Exercise real arithmetic paths with nonzero signed weights, inputs and
+    # biases, without downloading data or using these fixtures as measurements.
+    model=[{'weight':[(k % 7)-3 for k in range(n)],
+            'bias':[(k % 5)-2 for k in range(b)],'shift':3}
+           for n,b in [(150,6),(2400,16),(48000,120),(10080,84),(840,10)]]
+    sample={'input':[(k % 31)-15 for k in range(1024)]}
+    for i,p in enumerate(model,1):
+        setattr(v,f'W{i}',p['weight']);setattr(v,f'B{i}',p['bias'])
+    v.SHIFTS=[p['shift'] for p in model];v.INPUT=sample['input']
+    sample['integer_prediction']=max(range(10),key=v.build_states()[-1].__getitem__)
+    states=configure_vectors(model,sample,span=1)
+    src,_,_=render_batch([(1,),(1,4),(2,6,10)],checkpoint_leaves(states))
+    atomic_text(ROOT/'src/batch_vectors.rs',src)
     vm=VM(build(out/'cargo.log'))
-    cases=[(['lenet',0,1],0),(['lenet_bad',0,1],1),(['batch',0],0),(['batch_bad',0],1),(['lenet',1,1],2)]
+    cases=[(['lenet',i,i+1],0) for i in range(12)]
+    cases += [(['lenet',0,12],0),(['lenet',3,7],0),
+              (['lenet_bad',0,1],1),(['lenet_bad',0,12],1),
+              (['lenet',1,1],2),(['lenet',0,13],2)]
+    cases += [(['batch',i],0) for i in range(3)]
+    cases += [(['batch_bad',i],1) for i in range(3)]
+    cases += [(['batch',3],2)]
     for args,code in cases:vm.execute(args,out/('_'.join(map(str,args))+'.log'),code)
     atomic_text(out/'STATUS.json',json.dumps({'status':'complete','checks':len(cases),'synthetic_preflight_only':True}))
     print('CKB preflight passed',flush=True)

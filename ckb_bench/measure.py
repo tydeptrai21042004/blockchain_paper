@@ -1,6 +1,6 @@
 """Measure actual CKB execution. No estimated cost substitution."""
 from __future__ import annotations
-import csv, itertools, json, os, re, subprocess, hashlib, sys
+import csv, itertools, json, os, re, subprocess, hashlib, shutil, struct
 from pathlib import Path
 from . import generate_lenet_vectors as v
 from .generate_merkle_vectors import canonical_leaves,build_levels,ckb_hash
@@ -8,8 +8,8 @@ from .parse_trace_logs import parse_cycles
 ROOT=Path(__file__).resolve().parent
 TARGET='riscv64imac-unknown-none-elf'
 
-def proof(cuts):
-    levels=build_levels(canonical_leaves());active={16+k for k in cuts};leaves={k:levels[0][k-16] for k in active};siblings={}
+def proof(cuts, committed_leaves=None):
+    levels=build_levels(canonical_leaves() if committed_leaves is None else committed_leaves);active={16+k for k in cuts};leaves={k:levels[0][k-16] for k in active};siblings={}
     for level in range(4):
         for k in sorted(active):
             if k^1 not in active:siblings[k^1]=levels[level][(k^1)-(16>>level)]
@@ -31,48 +31,169 @@ def batch_source(cuts):
     def emit(name,m):return f'pub const {name}: [(usize,[u8;32]);{len(m)}] = ['+','.join(f'({k},{arr(a)})' for k,a in sorted(m.items()))+'];\n'
     return emit('LEAVES',l)+emit('PROOF',s)+f'pub const ROOT: [u8;32] = {arr(r)};\n',len(s)
 
-def configure_vectors(model,sample):
-    for i,p in enumerate(model,1):setattr(v,f'W{i}',p['weight']);setattr(v,f'B{i}',p['bias'])
-    v.SHIFTS=[p['shift'] for p in model];v.INPUT=sample['input']
-    states=v.build_states();assert max(range(10),key=states[-1].__getitem__)==sample['integer_prediction']
-    for i in range(12):
-        for j in range(i+1,13):assert v.execute_interval(states,i,j)==states[j]
-    (ROOT/'src/lenet_vectors.rs').write_text(v.render_rust())
-    return v.fingerprint(states)
+def digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
-def execute(env,log):
-    env={**os.environ,**env};env['RUSTFLAGS']=(env.get('RUSTFLAGS','')+' -C passes=lower-atomic').strip()
-    # Use the same locked dependency set after the first build; export Cargo.lock.
+
+def atomic_text(path, text):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + '.tmp')
+    tmp.write_text(text)
+    tmp.replace(path)
+
+
+def checkpoint_leaves(states):
+    """Commit to index, length and signed little-endian i32 state; distinct padding."""
+    if len(states) != 13:
+        raise ValueError('expected 13 checkpoints')
+    leaves = [ckb_hash(b'PDS8-state\0' + struct.pack('<II', i, len(s)) +
+                       struct.pack(f'<{len(s)}i', *s)) for i,s in enumerate(states)]
+    return leaves + [ckb_hash(b'PDS8-pad\0' + struct.pack('<I', i)) for i in range(13,16)]
+
+
+def query_cases(max_arity):
+    return [c for m in range(1,max_arity) for c in itertools.combinations(range(1,12),m)]
+
+
+def render_batch(cases, leaves):
+    """Compile all proof fixtures once; runtime case selects the exact subset."""
+    root = build_levels(leaves)[-1][0]
+    def arr(x): return '['+','.join(map(str,x))+']'
+    def emit(m): return '&['+','.join(f'({k},{arr(a)})' for k,a in sorted(m.items()))+']'
+    rows=[]; counts=[]
+    for cuts in cases:
+        l,s,r=proof(cuts,leaves)
+        if r != root or not verify_proof(l,s,r) or not s:
+            raise ValueError('invalid multiproof fixture')
+        rows.append(f'({emit(l)},{emit(s)})')
+        counts.append(len(s))
+    source = ('pub type Node = (usize,[u8;32]);\n'
+              'pub static CASES: [(&[Node],&[Node]);'+str(len(rows))+'] = [\n'+',\n'.join(rows)+'\n];\n'
+              f'pub const ROOT: [u8;32] = {arr(root)};\n')
+    return source, counts, root.hex()
+
+
+def configure_vectors(model,sample,span=4):
+    for i,p in enumerate(model,1):
+        setattr(v,f'W{i}',p['weight']);setattr(v,f'B{i}',p['bias'])
+    v.SHIFTS=[p['shift'] for p in model];v.INPUT=sample['input']
+    states=v.build_states()
+    if max(range(10),key=states[-1].__getitem__)!=sample['integer_prediction']:
+        raise ValueError('integer prediction mismatch')
+    # Verify every measured interval; never replace a VM result with host costs.
+    for length in range(1,span+1):
+        for i in range(13-length):
+            if v.execute_interval(states,i,i+length)!=states[i+length]:
+                raise ValueError('host interval mismatch')
+    atomic_text(ROOT/'src/lenet_vectors.rs',v.render_rust())
+    return states
+
+
+def build(log):
+    env=os.environ.copy()
+    env['RUSTFLAGS']=(env.get('RUSTFLAGS','')+' -C passes=lower-atomic').strip()
+    env['CARGO_TARGET_DIR']=str(ROOT/'target')
     args=['cargo','build','--manifest-path',str(ROOT/'Cargo.toml'),'--release','--target',TARGET]
     if (ROOT/'Cargo.lock').exists():args.append('--locked')
-    build=subprocess.run(args,env=env,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
-    log.parent.mkdir(parents=True,exist_ok=True);log.with_suffix('.build.log').write_text(build.stdout)
-    if build.returncode:raise RuntimeError(build.stdout)
-    result=subprocess.run(['ckb-debugger','--bin',str(ROOT/'target'/TARGET/'release/cellvg-ckb-bench')],env=env,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
-    log.write_text(result.stdout);cycles=parse_cycles(result.stdout)
-    if result.returncode or not re.search(r'Run result:\s*0(?:\s|$)',result.stdout) or cycles is None or cycles<=0:raise RuntimeError(f'CKB verification failed: {log}\n{result.stdout}')
+    result=subprocess.run(args,env=env,cwd=ROOT,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=1200)
+    atomic_text(log,result.stdout)
+    if result.returncode: raise RuntimeError(f'Cargo build failed: {log}\n{result.stdout}')
+    binary=ROOT/'target'/TARGET/'release/cellvg-ckb-bench'
+    if not binary.is_file():raise RuntimeError('missing compiled verifier')
+    return binary
+
+
+def validated_cycles(text, expected=0):
+    codes=re.findall(r'^\s*Run result:\s*(-?\d+)\s*$',text,re.M)
+    cycles=parse_cycles(text)
+    if codes!=[str(expected)] or cycles is None or cycles<=0:
+        raise ValueError(f'Expected VM exit {expected} and positive cycle count; got {text}')
     return cycles
 
-def write(path,rows):
-    with path.open('w',newline='') as f:w=csv.DictWriter(f,fieldnames=list(rows[0]));w.writeheader();w.writerows(rows)
 
-def measure(prepared,out,span=4,max_arity=4):
+class VM:
+    def __init__(self,binary,cache=None):
+        self.binary=Path(binary)
+        self.debugger=Path(shutil.which('ckb-debugger') or 'ckb-debugger').resolve()
+        self.identity={'schema':8,'binary_sha256':digest(binary),'debugger_sha256':digest(self.debugger),
+                       'mode':'fast','script_version':'2','max_cycles':3500000000}
+        self.cache=Path(cache) if cache is not None else None
+        self.hits=0
+
+    def execute(self,args,log,expected=0):
+        args=list(map(str,args));log=Path(log)
+        key={**self.identity,'args':args,'expected':expected}
+        cachefile=None
+        if self.cache is not None and expected==0:
+            cachefile=self.cache/(hashlib.sha256(json.dumps(key,sort_keys=True).encode()).hexdigest()+'.json')
+            if cachefile.exists():
+                try:
+                    record=json.loads(cachefile.read_text())
+                    if record['key']==key and record['returncode']==0:
+                        cycles=validated_cycles(record['log'],expected)
+                        atomic_text(log,record['log']);self.hits+=1;return cycles
+                except (ValueError,KeyError,TypeError):pass
+        cmd=[str(self.debugger),'--mode','fast','--script-version','2','--max-cycles','3500000000','--bin',str(self.binary),'--',*args]
+        result=subprocess.run(cmd,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=180)
+        atomic_text(log,result.stdout)
+        if (expected==0 and result.returncode!=0) or (expected!=0 and result.returncode!=254):
+            raise RuntimeError(f'Unexpected debugger process status {result.returncode}: {log}\n{result.stdout}')
+        cycles=validated_cycles(result.stdout,expected)
+        if cachefile is not None:
+            atomic_text(cachefile,json.dumps({'key':key,'returncode':result.returncode,'log':result.stdout}))
+        return cycles
+
+
+def write(path,rows):
+    if not rows:raise ValueError('empty measurement table')
+    import io
+    f=io.StringIO();w=csv.DictWriter(f,fieldnames=list(rows[0]));w.writeheader();w.writerows(rows)
+    atomic_text(path,f.getvalue())
+
+
+def smoke(out):
+    """Toolchain check before dataset download/training; not experimental data."""
+    out=Path(out);out.mkdir(parents=True,exist_ok=True)
+    model=[{'weight':[0]*n,'bias':[0]*b,'shift':0} for n,b in [(150,6),(2400,16),(48000,120),(10080,84),(840,10)]]
+    states=configure_vectors(model,{'input':[0]*1024,'integer_prediction':0},span=1)
+    src,_,_=render_batch([(1,)],checkpoint_leaves(states));atomic_text(ROOT/'src/batch_vectors.rs',src)
+    vm=VM(build(out/'cargo.log'))
+    cases=[(['lenet',0,1],0),(['lenet_bad',0,1],1),(['batch',0],0),(['batch_bad',0],1),(['lenet',1,1],2)]
+    for args,code in cases:vm.execute(args,out/('_'.join(map(str,args))+'.log'),code)
+    atomic_text(out/'STATUS.json',json.dumps({'status':'complete','checks':len(cases),'synthetic_preflight_only':True}))
+    print('CKB preflight passed',flush=True)
+
+
+def measure(prepared,out,span=4,max_arity=4,cache=None):
     out=Path(out);out.mkdir(parents=True,exist_ok=True);logs=out/'logs';terms=[];queries=[];provenance=[]
-    first=prepared[0];configure_vectors(json.loads((first/'quantized_model.json').read_text()),json.loads(sorted(first.glob('sample_*.json'))[0].read_text()))
-    for m in range(1,max_arity):
-        for cuts in itertools.combinations(range(1,12),m):
-            src,proof_nodes=batch_source(cuts);(ROOT/'src/batch_vectors.rs').write_text(src);tag='_'.join(map(str,cuts))
-            cycles=execute({'BENCH_KIND':'batch'},logs/f'batch_{tag}.log');queries.append({'cuts':','.join(map(str,cuts)),'cycles':cycles,'proof_nodes':proof_nodes,'arity':m+1,'source':'ckb-debugger in-memory digest fixture'})
-        print('Measured batch arity',m+1,flush=True)
-        write(out/'queries.csv',queries)
+    cases=query_cases(max_arity);source=None;counts=None;root=None;builds=0;hits=0;query_trace=None
     for d in prepared:
         model=json.loads((d/'quantized_model.json').read_text())
         for file in sorted(d.glob('sample_*.json')):
-            sample=json.loads(file.read_text());name=f'{d.name}_{sample["index"]:03d}';fingerprint=configure_vectors(model,sample)
-            provenance.append({'trace':name,'dataset':d.name,'sample':sample['index'],'label':sample['label'],'prediction':sample['integer_prediction'],'checkpoint_sha256':fingerprint,'model_sha256':hashlib.sha256((d/'quantized_model.json').read_bytes()).hexdigest()})
+            sample=json.loads(file.read_text());name=f'{d.name}_{sample["index"]:03d}'
+            states=configure_vectors(model,sample,span)
+            fingerprint=v.fingerprint(states)
+            if source is None:
+                leaves=checkpoint_leaves(states);source,counts,root=render_batch(cases,leaves);query_trace=name
+                atomic_text(ROOT/'src/batch_vectors.rs',source)
+                atomic_text(out/'query_commitment.json',json.dumps({'trace':name,'checkpoint_sha256':fingerprint,'leaves':[x.hex() for x in leaves],'root':root,'scope':'one representative real trace; shared query costs for all traces','encoding':'PDS8-state\\0 + index u32le + length u32le + signed i32le values; PDS8-pad\\0 + index u32le'},indent=2))
+            binary=build(logs/f'{name}.build.log');builds+=1;vm=VM(binary,cache)
+            if not queries:
+                for k,cuts in enumerate(cases):
+                    tag='_'.join(map(str,cuts));cycles=vm.execute(['batch',k],logs/f'batch_{tag}.log')
+                    queries.append({'cuts':','.join(map(str,cuts)),'cycles':cycles,'proof_nodes':counts[k],'arity':len(cuts)+1,'source':'ckb-debugger representative real checkpoint digest fixture','trace':query_trace})
+                write(out/'queries.csv',queries)
+                vm.execute(['batch_bad',0],logs/'reject_batch.log',1)
+            vm.execute(['lenet_bad',0,1],logs/f'{name}.reject.log',1)
+            provenance.append({'trace':name,'dataset':d.name,'sample':sample['index'],'label':sample['label'],'prediction':sample['integer_prediction'],'checkpoint_sha256':fingerprint,'model_sha256':digest(d/'quantized_model.json'),'binary_sha256':vm.identity['binary_sha256']})
             for length in range(1,span+1):
                 for i in range(13-length):
-                    j=i+length;cycles=execute({'BENCH_KIND':'lenet','BENCH_START':str(i),'BENCH_END':str(j)},logs/f'{name}_{i}_{j}.log');terms.append({'trace':name,'dataset':d.name,'i':i,'j':j,'span':length,'cycles':cycles,'source':'ckb-debugger official dataset input / trained integer model'})
-            write(out/'terminals.csv',terms);print('Measured',name,flush=True)
-    (out/'provenance.json').write_text(json.dumps(provenance,indent=2));
+                    j=i+length;cycles=vm.execute(['lenet',i,j],logs/f'{name}_{i}_{j}.log')
+                    terms.append({'trace':name,'dataset':d.name,'i':i,'j':j,'span':length,'cycles':cycles,'source':'ckb-debugger official dataset input / trained integer model'})
+                write(out/'terminals.csv',terms)
+            hits+=vm.hits
+            atomic_text(out/'provenance.json',json.dumps(provenance,indent=2))
+            print('Measured',name,'builds',builds,'cache hits',hits,flush=True)
+    atomic_text(out/'measurement_metadata.json',json.dumps({'builds':builds,'cache_hits':hits,'query_trace':query_trace,'query_root':root,'debugger':vm.identity['debugger_sha256'],'mode':'fast','script_version':2,'negative_tests':len(provenance)+1},indent=2))
     if (ROOT/'Cargo.lock').exists(): (out/'Cargo.lock').write_bytes((ROOT/'Cargo.lock').read_bytes())

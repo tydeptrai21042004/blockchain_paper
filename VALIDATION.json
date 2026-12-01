@@ -1,9 +1,17 @@
 {
-  "unit_test_groups_passed": 11,
-  "unit_test_groups_failed": 0,
-  "merkle_subsets_host_verified": 231,
+  "version": "V8",
+  "base_commit": "68925c57dba63eb084aee8958eb7d927b5611a35",
+  "python_unit_tests": {
+    "passed": 14,
+    "failed": 0
+  },
+  "host_merkle_proof_cases": 231,
+  "host_corrupted_merkle_proof_cases_rejected": 231,
   "synthetic_quick_campaign": {
     "status": "complete",
+    "tables": 14,
+    "figures_pdf": 24,
+    "figures_png": 24,
     "rows": {
       "exactness": 8,
       "comparison": 80,
@@ -19,14 +27,12 @@
       "intervals": 84,
       "multiway": 6,
       "query_sensitivity": 10
-    },
-    "trace_sources": [
-      "synthetic"
-    ]
+    }
   },
-  "synthetic_figures_pdf": 24,
-  "synthetic_figures_png": 24,
-  "real_public_dataset_campaign": "not run: Rust and ckb-debugger unavailable in build environment",
-  "rust_compilation": "not verified",
-  "notes": "No synthetic results are represented as new real measurements."
+  "python_compileall": "passed",
+  "vm_subprocess_tests": "mocked; test runtime args, cache invalidation and rejection-log handling",
+  "rust_compilation": "not verified: cargo/rustc absent in patch environment",
+  "real_public_dataset_campaign": "not run",
+  "kaggle_execution": "not run; target runtime preflight required",
+  "notes": "No synthetic or mocked cycles are represented as real CKB measurements. Direct crate versions fixed; transitive Cargo.lock generated on first successful build and exported."
 }

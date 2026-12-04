@@ -67,3 +67,60 @@ The Python unit suite (14 tests, including all 231 real-state-shaped proof fixtu
 ## V8 measurement comparability
 
 The new cycle measurements include runtime argument dispatch and proof-table access, unlike V7 compile-time specialization. Recompute every baseline, ablation and proposal with the new measured costs; do not combine V7 and V8 cycle tables. The preflight and full campaign must succeed before interpreting measurements. The old `ckb_bench/src/merkle_vectors.rs` generated fixture is no longer imported by the verifier and may be deleted; the Python canonical fixture generator remains for regression tests. No end-to-end blockchain correctness or complete baseline-system reproduction is claimed.
+
+## V9 revision: soundness and resource validation
+
+The original Pareto-DPS solver, threshold composition, scalar tie-breaking,
+Rust CKB fixtures, and experimental comparison policies are unchanged. The
+revision adds host-side input validation and a separate policy audit. The audit
+is not part of solver runtime and is not a proof of cryptographic or protocol
+security. It assumes trusted action-cost tables and sound admissible actions.
+
+Run all Python regression tests:
+
+```sh
+python -m unittest discover -s tests -v
+```
+
+Run the existing real campaign plus the new audit (original analysis tables
+remain under `analysis/`; new evidence under `revision_audit/`):
+
+```sh
+python run.py --mode real --out results_v9
+```
+
+Reuse a previous genuine measurement directory without training models or
+invoking the VM (use the same `--span` and `--arity` as the original run):
+
+```sh
+python run.py --mode audit --measurements previous_results/measurements --out revision_v9
+```
+
+Audit mode validates the CSV schema/completeness via `load_measured`, records
+SHA-256 hashes of both input CSVs, and does not revalidate original VM logs or
+assert their provenance independently. No synthetic fallback is used. A small
+synthetic smoke test is `python run.py --mode synthetic --quick --out smoke_v9`.
+`--quick` in audit mode reduces only the synthetic budget-oracle checks; all
+supplied traces are audited.
+
+New outputs in `revision_audit/`:
+
+* `security_audit.csv` and `policy_certificates.json`: admissible actions,
+  exact path costs, prior-weighted expectation, maximum depth and checked
+  constraints; certificate means an auditable structural/resource record.
+* `routing_validation.csv`: exhaustive Boolean agreement patterns across all
+  subintervals of a 12-transition trace, up to three internal cuts.
+* `budget_round_validation.csv`: unpruned small-instance exhaustive cost/depth
+  oracle versus constrained solver, including infeasible budgets.
+* `minimax_tiebreak_audit.csv`: per-trace and per-prior scalar comparison,
+  explicitly preserving the original reference tie-breaking.
+* `security_summary.json`: scope and completed check counts.
+* `frontier.csv`, `comparison.csv`, `budget.csv` and `figures/`: representative
+  trace frontier with baseline markers, and mean trace-level savings for all
+  four priors, exported as PDF and PNG.
+
+The Merkle helper validates the exact minimal proof; when authenticating a
+particular query, pass its expected cuts and a trusted root, and independently
+bind the opened state to its leaf digest. The Rust fixture benchmark has not
+been modified; arbitrary untrusted witness handling, invalid-response overhead,
+timeouts, and full protocol liveness are outside these measured guarantees.

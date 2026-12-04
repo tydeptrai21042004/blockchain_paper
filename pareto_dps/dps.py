@@ -437,6 +437,8 @@ def evaluate_dps_fault(
             raise ValueError(f"policy is missing interval {interval}")
         i, j = interval
         if action.kind == "settle":
+            if action.cuts:
+                raise ValueError("terminal action cannot contain cuts")
             matches = [x for x in instance.terminals(i, j) if x.action_id == action.action_id]
             if len(matches) != 1:
                 raise ValueError(f"terminal action {action.action_id!r} unavailable on {interval}")
@@ -448,6 +450,8 @@ def evaluate_dps_fault(
         if len(matches) != 1:
             raise ValueError(f"query action {action.action_id!r} unavailable on {interval}")
         query = matches[0]
+        if action.cuts != query.cuts:
+            raise ValueError("policy cuts disagree with admissible query")
         total += as_fraction(query.cost)
         rounds += 1
         containing = [child for child in query.children(i, j) if child[0] <= fault_index < child[1]]

@@ -37,3 +37,23 @@ def plot(root):
     line(read('query_sensitivity'),'trace','multiplier','E','query_sensitivity','Query cost multiplier','Expected cost')
     rows=read('intervals');plt.figure(figsize=(6,4));spans=sorted({int(r['span']) for r in rows});plt.boxplot([[float(r['amortization']) for r in rows if int(r['span'])==s] for s in spans],tick_labels=spans);plt.axhline(1,ls='--',lw=1);save('terminal_amortization','Terminal span','Interval cost / sum of atomic costs')
     rows=read('regimes');eta=sorted({int(r['eta']) for r in rows});q=sorted({int(r['q']) for r in rows});plt.figure(figsize=(6,4));plt.imshow([[median(float(r['saving_pct']) for r in rows if int(r['eta'])==e and int(r['q'])==a) for e in eta] for a in q],aspect='auto',origin='lower');plt.xticks(range(len(eta)),eta);plt.yticks(range(len(q)),q);plt.colorbar(label='Expected saving (%)');save('cost_regimes','Heterogeneity parameter','Query cost')
+
+
+def plot_revision(root):
+    """One representative (lexicographically first) trace; all priors for budget."""
+    from statistics import mean
+    root=Path(root);dest=root/'figures';dest.mkdir(exist_ok=True)
+    def read(k):
+        with (root/(k+'.csv')).open() as f:return list(csv.DictReader(f))
+    def save(fig,name):
+        fig.tight_layout();fig.savefig(dest/(name+'.pdf'),bbox_inches='tight');fig.savefig(dest/(name+'.png'),dpi=240,bbox_inches='tight');plt.close(fig)
+    plt.rcParams.update({'font.size':9,'pdf.fonttype':42})
+    rows=read('frontier');trace=min(r['trace'] for r in rows);f=sorted((r for r in rows if r['trace']==trace and r['prior']=='uniform'),key=lambda r:float(r['W']))
+    fig,ax=plt.subplots(figsize=(7,4));ax.step([float(r['W']) for r in f],[float(r['E']) for r in f],where='post',label='Pareto frontier');ax.scatter([float(r['W']) for r in f],[float(r['E']) for r in f],s=14)
+    for r in read('comparison'):
+        if r['trace']==trace and r['prior']=='uniform' and r['scenario']!='constant_binary':ax.scatter(float(r['W']),float(r['E']),marker='x',label=r['method'])
+    ax.set(xlabel='Worst-case cost (input cost units)',ylabel='Expected cost (input cost units)',title=f'Uniform prior: {trace}');ax.legend(fontsize=7);save(fig,'pareto_with_baselines')
+    rows=read('budget');fig,ax=plt.subplots(figsize=(6,4))
+    for prior in sorted({r['prior'] for r in rows}):
+        subset=[r for r in rows if r['prior']==prior];xs=sorted({float(r['delta_pct']) for r in subset});ax.plot(xs,[mean(float(r['saving_pct']) for r in subset if float(r['delta_pct'])==x) for x in xs],marker='o',label=prior)
+    ax.set(xlabel='Worst-case relaxation (%)',ylabel='Mean trace-level expected saving (%)');ax.legend();save(fig,'budget_all_priors')

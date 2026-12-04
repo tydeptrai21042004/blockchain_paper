@@ -37,3 +37,17 @@ def validate_outputs(out,mode,samples,span,arity):
         if json.loads((m/'measurement_metadata.json').read_text())['builds']!=len(expected):raise ValueError('Wrong measurement build count')
         if not (m/'Cargo.lock').is_file():raise ValueError('Missing Cargo.lock')
     (out/'output_validation.json').write_text(json.dumps({'status':'complete','mode':mode,'table_rows':counts},indent=2))
+
+
+def validate_revision(root,traces):
+    root=Path(root);s=json.loads((root/'security_summary.json').read_text())
+    if s.get('status')!='complete' or s.get('traces')!=traces:raise ValueError('incomplete revision audit')
+    for name,key,flag in [('security_audit','policy_checks','valid'),('budget_round_validation','budget_round_checks','match'),('minimax_tiebreak_audit','minimax_checks','same_minimax')]:
+        rows=read(root/(name+'.csv'))
+        if not rows or len(rows)!=s[key] or any(r[flag]!='True' for r in rows):raise ValueError('invalid revision table '+name)
+    routes=read(root/'routing_validation.csv')
+    if sum(int(r['cases']) for r in routes)!=s['routing_checks'] or any(r['cases']!=r['passed'] for r in routes):raise ValueError('routing audit mismatch')
+    if len(json.loads((root/'policy_certificates.json').read_text()))!=s['policy_checks']:raise ValueError('missing policy certificate')
+    for name in ('pareto_with_baselines','budget_all_priors'):
+        for ext in ('pdf','png'):
+            if not (root/'figures'/f'{name}.{ext}').is_file():raise ValueError('missing revision figure')

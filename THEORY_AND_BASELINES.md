@@ -44,3 +44,25 @@ Every main comparison evaluates the reconstructed policy on the same costs and p
 - Alvarez et al., *BoLD: Fast and Cheap Dispute Resolution*, AFT (2024), https://doi.org/10.4230/LIPIcs.AFT.2024.2. Single-branch ordered bisection projection only; no challenge graph, staking, liveness or delay evaluation.
 
 Use the terms paper-based algorithm reproduction/special case or localization projection, not four full reproduced protocols. These implementations do not establish the global novelty of the threshold-sweep method; a literature comparison remains necessary.
+
+## V9: relation between soundness and resource guarantees
+
+The first-disagreement routing rule preserves agreeing/disagreeing endpoints
+and strictly decreases interval length for every valid Boolean response
+pattern. A policy partitions the fault positions into nonempty terminal
+intervals; every valid response path corresponds to one such interval. Under
+fixed additive action costs, the maximum over fault positions therefore also
+bounds all valid paths of the given tree, regardless of nonmonotone agreement
+patterns. Expected cost is still computed using the declared fault-routing
+prior, not an arbitrary adversarial response distribution. Sound adjudication
+additionally requires binding authenticated state commitments, a correct
+reference execution and a sound terminal verifier. The audit checks the tree
+and modeled resource guarantees independently; it does not establish these
+cryptographic assumptions or account for invalid-message handling and timeouts.
+
+The scalar reference still uses local minimax choices, preferring settlement,
+then fewer local rounds, then deterministic action identity and cuts. It is not
+a globally expected-cost-optimal minimax policy. Matched-budget comparisons
+retain the existing restricted localization projections and cost models; no
+full BoLD/TAO protocol implementation or independent source-paper fidelity
+certification is claimed by this revision.

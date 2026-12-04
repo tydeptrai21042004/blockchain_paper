@@ -16,17 +16,41 @@ def proof(cuts, committed_leaves=None):
         active={k//2 for k in active}
     return leaves,siblings,levels[-1][0]
 
-def verify_proof(leaves,siblings,root):
-    if set(leaves)&set(siblings):return False
-    nodes={**leaves,**siblings}
-    for k in range(15,0,-1):
-        if 2*k in nodes and 2*k+1 in nodes:
-            if k in nodes:return False
-            nodes[k]=ckb_hash(nodes[2*k]+nodes[2*k+1])
-    return nodes.get(1)==root
+def verify_proof(leaves,siblings,root,expected_cuts=None):
+    """Validate the exact minimal proof for the 16-leaf tree.
+
+    The caller must supply a trusted root and expected cuts for authentication
+    of a particular query. Leaf digests must already bind the actual states.
+    This host check does not change the compiled CKB benchmark.
+    """
+    from collections.abc import Mapping
+    if not isinstance(leaves,Mapping) or not isinstance(siblings,Mapping):return False
+    if not isinstance(root,bytes) or len(root)!=32 or not leaves:return False
+    if any(type(k) is not int or not 16<=k<=28 for k in leaves):return False
+    if any(type(k) is not int or not 2<=k<=31 for k in siblings):return False
+    if any(not isinstance(v,bytes) or len(v)!=32 for v in (*leaves.values(),*siblings.values())):return False
+    if expected_cuts is not None:
+        cuts=tuple(expected_cuts)
+        if (not cuts or any(type(k) is not int or not 0<=k<=12 for k in cuts)
+                or len(set(cuts))!=len(cuts) or set(leaves)!={16+k for k in cuts}):return False
+    active=dict(leaves);used=set()
+    for _ in range(4):
+        parents={}
+        for k in sorted(active):
+            if k//2 in parents:continue
+            a,b=2*(k//2),2*(k//2)+1
+            pair=[]
+            for node in (a,b):
+                if node in active:pair.append(active[node])
+                elif node in siblings:
+                    pair.append(siblings[node]);used.add(node)
+                else:return False
+            parents[k//2]=ckb_hash(pair[0]+pair[1])
+        active=parents
+    return used==set(siblings) and active=={1:root}
 
 def batch_source(cuts):
-    l,s,r=proof(cuts);assert verify_proof(l,s,r)
+    l,s,r=proof(cuts);assert verify_proof(l,s,r,cuts)
     def arr(x):return '['+','.join(map(str,x))+']'
     def emit(name,m):return f'pub const {name}: [(usize,[u8;32]);{len(m)}] = ['+','.join(f'({k},{arr(a)})' for k,a in sorted(m.items()))+'];\n'
     return emit('LEAVES',l)+emit('PROOF',s)+f'pub const ROOT: [u8;32] = {arr(r)};\n',len(s)
@@ -64,7 +88,7 @@ def render_batch(cases, leaves):
     rows=[]; counts=[]
     for cuts in cases:
         l,s,r=proof(cuts,leaves)
-        if r != root or not verify_proof(l,s,r) or not s:
+        if r != root or not verify_proof(l,s,r,cuts) or not s:
             raise ValueError('invalid multiproof fixture')
         rows.append(f'({emit(l)},{emit(s)})')
         counts.append(len(s))
